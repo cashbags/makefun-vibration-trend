@@ -389,10 +389,14 @@ def refine(tt, ty, t_on, label):
             qm = q(post_loc, 0.75)
             if qm - pm < 0.07: continue
             # only readings still elevated cost against qm; recovered ones
-            # cost against the pre level (a spike recovers)
+            # cost against the pre level (a spike recovers). Penalise a
+            # break placed before the spike starts: readings in the first
+            # 3 days after tau should already be elevated, else the cost
+            # is flat across breaks and the earliest one wins on noise.
             _thr = pm + 0.5*(qm-pm)
             c = sum(abs(x-pm) for x in ys[:s])
             c += sum(abs(yy-qm) if (x <= tau+10 and yy >= _thr) else abs(yy-pm) for x, yy in zip(ts[s:], ys[s:]))
+            c += 0.5*sum(max(0.0, _thr-yy) for x, yy in zip(ts[s:], ys[s:]) if tau < x <= tau+3)
         else:
             post_loc = [yy for x, yy in zip(ts[s:], ys[s:]) if x <= tau+20]
             qm = q(post_loc, 0.6) if len(post_loc) >= 3 else q(ys[s:], 0.6)
