@@ -3,25 +3,26 @@ from statistics import median
 
 """Vibration trend classification and onset estimation.
 
-Design (all work in log10 amplitude, where multiplicative changes are shifts):
+All work in log10 amplitude, where multiplicative changes are shifts.
 - Inactive floor readings sit ~1 dex below the active baseline, so the
   lowest sorted gap >= 0.68 dex separates them; glitches are short low
-  runs (<= 2 readings) that still count as active timestamps for rules A/B.
-- A confirmed change needs >= 15 active readings spanning >= 14 days, with
-  >= 6 readings spanning >= 10 days before onset and >= 7 spanning >= 14
-  days after it; anything short of that is insufficient_data (rules A/B/C).
-- Two operating levels are handled by 2-means on raw values: when the
+  runs (<= 2 readings) that count as active timestamps for rules A/B
+  but not for levels.
+- A confirmed change needs >= 15 active readings spanning >= 14 days,
+  with >= 6 spanning >= 10 days before onset and >= 7 spanning >= 14
+  days after it; anything short is insufficient_data (rules A/B/C).
+- Two operating levels are collapsed by 2-means on raw values: when
   readings split into two levels present through time, the low mode is
   shifted up by the separation before any trend is estimated.
 - Change points come from exhaustive L2 scans on binned medians (step:
   flat+flat, rise: flat+line, spike: pre/elevated/recovered), each
-  candidate validated against a no-change model and against the
-  confirmation minima, then refined on the raw series by a local
-  two-level break search; a rise onset is the first sustained crossing
-  of 10% of the fitted rise, extrapolated back along the early slope.
-- A spike must recover toward the pre level and sustain (not decay), a
-  step must persist, a rise must keep climbing; a lone late departure of
-  2-5 readings is insufficient_data under rule C, not a change.
+  validated against a no-change model and the confirmation minima,
+  then refined on the raw series by a local two-level break search;
+  a rise onset is the first sustained crossing of 10% of the fitted
+  rise, extrapolated back along the early slope.
+- A spike must recover toward the pre level and sustain (not decay),
+  a step must persist, a rise must keep climbing; a lone late
+  departure of 2-5 readings is insufficient_data under rule C.
 """
 
 def q(a, p):
@@ -60,7 +61,7 @@ def solve(t, v):
     if len(at) < 15 or (at[-1]-at[0]) < 14:
         return ("insufficient_data", None)
     # ---- bimodal operating levels? 2-means on RAW active values; each mode must
-    # recur in >=3 of 4 time windows (a trend/step splits by time, modes by level) ----
+    # recur in >=3 of 4 time windows ----
     ay = [y[i] for i in act]; at2 = [t[i] for i in act]
     c1, c2 = q(ay, 0.25), q(ay, 0.75)
     for _ in range(20):
@@ -198,8 +199,7 @@ def solve(t, v):
                 elev = q([yy for tt2, yy in zip(tt, ly) if btx[s] <= tt2 < btx[e]], 0.6)
                 rec = q([yy for tt2, yy in zip(tt, ly) if tt2 >= btx[e]], 0.6)
                 D = elev - pre_lev
-                # a spike sustains its elevation; a restart transient decays
-                # monotonically from the first reading: reject a decaying bump
+                # a spike sustains; a restart transient decays monotonically
                 _ev = [yy for tt2, yy in zip(tt, ly) if btx[s] <= tt2 < btx[e]]
                 _dec = False
                 if len(_ev) >= 4:
@@ -284,10 +284,8 @@ def check_c(tt, ty, at, sig, base):
 
 def rise_onset(tt, ty, t_on):
     # Onset of a rise: first sustained crossing of pm + 10% of the total rise,
-    # corrected back by (0.10*D)/early-slope. The fit window starts at the
-    # crossing (near the true onset), so the local early slope -- not a slope
-    # averaged over the whole rise -- sets the correction. That handles
-    # accelerating (convex) and decelerating (concave) rises alike.
+    # corrected back by (0.10*D)/early-slope, using the local early slope so
+    # accelerating and decelerating rises are handled alike.
     post = [(a, b) for a, b in zip(tt, ty) if a >= t_on]
     pre = [b for a, b in zip(tt, ty) if a < t_on]
     if len(post) < 8 or len(pre) < 6: return None
@@ -390,9 +388,9 @@ def refine(tt, ty, t_on, label):
             if qm - pm < 0.07: continue
             # only readings still elevated cost against qm; recovered ones
             # cost against the pre level (a spike recovers). Penalise a
-            # break placed before the spike starts: readings in the first
-            # 3 days after tau should already be elevated, else the cost
-            # is flat across breaks and the earliest one wins on noise.
+            # break placed before the spike starts: the first 3 days
+            # after tau should already be elevated, else the cost is
+            # flat across breaks and the earliest one wins on noise.
             _thr = pm + 0.5*(qm-pm)
             c = sum(abs(x-pm) for x in ys[:s])
             c += sum(abs(yy-qm) if (x <= tau+10 and yy >= _thr) else abs(yy-pm) for x, yy in zip(ts[s:], ys[s:]))
